@@ -1,5 +1,6 @@
 import os
 import pandas as pd
+from pathlib import Path
 
 
 def data_prepare():
@@ -27,13 +28,14 @@ def data_prepare():
     Example:
     data_prepare()
     """
-    output_directory = '/home/alaa-haggag/Projects/Kafka-Spark_Streaming/Prepared_Data'
+    base_dir = Path(__file__).resolve().parent
+    output_directory = base_dir / 'Prepared_Data'
     os.makedirs(output_directory, exist_ok=True)
 
     print("Step 1: Concatenating data...")
-    data_folder = '/home/alaa-haggag/Projects/Kafka-Spark_Streaming/Data_Source'
+    data_folder = base_dir / 'Data_Source'
     file_names = [file for file in os.listdir(data_folder)]
-    data_frames = [pd.read_csv(os.path.join(data_folder, file)) for file in file_names]
+    data_frames = [pd.read_csv(data_folder / file) for file in file_names]
     merged_data_df = pd.concat(data_frames, ignore_index=True)
     print("Data concatenated successfully.")
 
@@ -53,16 +55,15 @@ def data_prepare():
     print("Data formatted successfully.")
 
     print("Step 4: Saving the processed data to a CSV file...")
-    output_directory = '/home/alaa-haggag/Projects/Kafka-Spark_Streaming/Prepared_Data'
     os.makedirs(output_directory, exist_ok=True)
-    formatted_data_df.to_csv(os.path.join(output_directory, 'Processed_Data.csv'), index=False)
+    formatted_data_df.to_csv(output_directory / 'Processed_Data.csv', index=False)
     print("Processed data saved successfully.")
 
     print("Step 5: Computing and setting stock quantity...")
     stock_df = formatted_data_df.drop(['Sale_ID', 'Each_Price', 'Sale_Date', 'Sales'], axis=1)
     stocks_df = stock_df.groupby(['Product'], as_index=False)['Quantity_Sold'].sum()
     stocks_df['Stock_Quantity'] = 31000
-    stocks_df.to_csv('/home/alaa-haggag/Projects/Kafka-Spark_Streaming/Prepared_Data/Stock_Quantity.csv', index=False)
+    stocks_df.to_csv(output_directory / 'Stock_Quantity.csv', index=False)
     print("Stock quantity data saved successfully.")
     print("Data preparation and processing complete.")
 

@@ -1,0 +1,63 @@
+services:
+  superset-db:
+    image: postgres:15-alpine
+    container_name: superset-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: superset
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: superset
+    volumes:
+      - superset_db_data:/var/lib/postgresql/data
+
+  superset-init:
+    image: apache/superset:latest
+    container_name: superset-init
+    depends_on:
+      - superset-db
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SUPERSET_HOME: /app/superset_home
+      SUPERSET_METADATA_DB_URI: postgresql+psycopg2://superset:superset@superset-db:5432/superset
+      SUPERSET_POSTGRES_URI: postgresql+psycopg2://postgres:123456@host.docker.internal:5432/sales
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./superset_config_docker.py:/app/pythonpath/superset_config.py:ro
+      - ./bootstrap_superset_sales_dashboard.py:/app/bootstrap_superset_sales_dashboard.py:ro
+      - superset_home:/app/superset_home
+    command: >
+      /bin/bash -c "
+      superset db upgrade &&
+      superset init &&
+      (superset fab create-admin --username admin --firstname Superset --lastname Admin --email admin@local.dev --password admin123 ||
+      superset fab reset-password --username admin --password admin123) &&
+      python /app/bootstrap_superset_sales_dashboard.py
+      "
+    restart: "no"
+
+  superset:
+    image: apache/superset:latest
+    container_name: superset
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SUPERSET_HOME: /app/superset_home
+      SUPERSET_METADATA_DB_URI: postgresql+psycopg2://superset:superset@superset-db:5432/superset
+      SUPERSET_POSTGRES_URI: postgresql+psycopg2://postgres:123456@host.docker.internal:5432/sales
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./superset_config_docker.py:/app/pythonpath/superset_config.py:ro
+      - ./bootstrap_superset_sales_dashboard.py:/app/bootstrap_superset_sales_dashboard.py:ro
+      - superset_home:/app/superset_home
+    ports:
+      - "8090:8088"
+    command: /bin/bash -c "superset run -h 0.0.0.0 -p 8088 --with-threads"
+    restart: unless-stopped
+
+volumes:
+  superset_db_data:
+  superset_home:

@@ -1,4 +1,7 @@
 import logging
+import os
+import traceback
+from pathlib import Path
 from pyspark.sql import SparkSession
 from pyspark.sql.types import *
 from pyspark.sql.functions import *
@@ -30,12 +33,19 @@ def init_spark_session():
 
     logger = logging.getLogger(__name__)
     logger.info("Setting up Spark session...")
+
+    base_dir = Path(__file__).resolve().parent
+    postgresql_jar_path = str((base_dir / "lib" / "postgresql-42.6.0.jar").resolve())
+
     spark = SparkSession.builder \
         .appName("KafkaStructuredStreaming") \
-        .config("spark.jars.packages", "org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.2,") \
-        .config('spark.jars', 'file:///home/alaa-haggag/Projects/Kafka-Spark_Streaming/lib/mongo-spark-connector_2.12-3.0.2.jar,') \
-        .config("spark.driver.extraClassPath", "file:///home/alaa-haggag/Projects/Kafka-Spark_Streaming/lib/postgresql-42.6.0.jar") \
-        .config("spark.executor.extraClassPath", "file:///home/alaa-haggag/Projects/Kafka-Spark_Streaming/lib/postgresql-42.6.0.jar") \
+        .config("spark.jars.packages", os.getenv("SPARK_KAFKA_PACKAGE", "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.1")) \
+        .config("spark.jars", postgresql_jar_path) \
+        .config("spark.driver.extraClassPath", postgresql_jar_path) \
+        .config("spark.executor.extraClassPath", postgresql_jar_path) \
+        .config("spark.python.worker.faulthandler.enabled", "true") \
+        .config("spark.sql.execution.pyspark.udf.faulthandler.enabled", "true") \
+        .config("spark.sql.streaming.checkpointFileManagerClass", "org.apache.spark.sql.execution.streaming.checkpointing.FileSystemBasedCheckpointFileManager") \
         .getOrCreate()
 
     spark.sparkContext.setLogLevel('ERROR')
@@ -85,6 +95,9 @@ def process_data(spark, kafka_topic, kafka_bootstrap_servers, stock_filepath, po
     """
 
     logger = logging.getLogger(__name__)
+    base_dir = Path(__file__).resolve().parent
+    checkpoint_base = base_dir / "checkpoints"
+    checkpoint_base.mkdir(exist_ok=True)
 
     # Read Kafka data
     sales_df = read_kafka_data(spark, kafka_topic, kafka_bootstrap_servers)
@@ -104,54 +117,53 @@ def process_data(spark, kafka_topic, kafka_bootstrap_servers, stock_filepath, po
     # Process sales data
     sales_df = sales_df \
         .withColumn("Date", to_date(col("Sale_Date"), "yyyy-MM-dd")) \
-        .withColumn("Day", split(col("Date"), "-").getItem(2)) \
-        .withColumn("Month", split(col("Date"), "-").getItem(1)) \
-        .withColumn("Year", split(col("Date"), "-").getItem(0)) \
-        .drop("Sale_Date") \
-        .withColumn("day", col("day").cast(IntegerType())) \
-        .withColumn("month", col("month").cast(IntegerType())) \
-        .withColumn("year", col("year").cast(IntegerType()))
+        .withColumn("Day", dayofmonth(col("Date"))) \
+        .withColumn("Month", month(col("Date"))) \
+        .withColumn("Year", year(col("Date"))) \
+        .drop("Sale_Date")
 
-    # Read stock data
-    stocks_df = spark.read.csv(stock_filepath, header=True, inferSchema=True)
+    def write_batch(batch_df, epoch_id):
+        try:
+            if batch_df.limit(1).count() == 0:
+                return
 
-    # Join dataframes
-    stocks_df = stocks_df \
-        .withColumnRenamed("Quantity_Sold", "Quantity_Sold_Stocks") \
-        .join(sales_df
-              .drop("Sale_ID")
-              .drop("Each_Price")
-              .drop("Sale_Date")
-              .drop("Sales"), on="Product", how="inner") \
-        .withColumnRenamed("Quantity_Sold", "Quantity_Sold_Sales")
+            # Keep console visibility for each processed micro-batch.
+            batch_df.show(truncate=False)
 
-    # Group and aggregate
-    stocks_df = stocks_df \
-        .groupBy("Product", "Stock_Quantity") \
-        .agg({'Quantity_Sold_Sales': 'sum'}) \
-        .select('Product', 'Stock_Quantity', col('sum(Quantity_Sold_Sales)').alias('Total_Quantity_Sold'))
+            if postgres_jdbc_url and postgres_config.get('user') and postgres_config.get('password'):
+                batch_df.write.jdbc(url=postgres_jdbc_url, table='sales', mode='append', properties=postgres_config)
 
-    # Write to console
+                # Read stock lookup inside callback to avoid cross-process DataFrame capture issues.
+                stocks_static_df = batch_df.sparkSession.read.csv(stock_filepath, header=True, inferSchema=True)
+
+                stocks_batch_df = stocks_static_df \
+                    .withColumnRenamed("Quantity_Sold", "Quantity_Sold_Stocks") \
+                    .join(batch_df
+                          .drop("Sale_ID")
+                          .drop("Each_Price")
+                          .drop("Sales"), on="Product", how="inner") \
+                    .withColumnRenamed("Quantity_Sold", "Quantity_Sold_Sales")
+
+                stocks_batch_df = stocks_batch_df \
+                    .groupBy("Product", "Stock_Quantity") \
+                    .agg({'Quantity_Sold_Sales': 'sum'}) \
+                    .select('Product', 'Stock_Quantity', col('sum(Quantity_Sold_Sales)').alias('Total_Quantity_Sold'))
+
+                stocks_batch_df.write.jdbc(url=postgres_jdbc_url, table='stocks', mode='overwrite', properties=postgres_config)
+        except Exception as ex:
+            logging.getLogger(__name__).error("Error in foreachBatch epoch %s: %s", epoch_id, ex)
+            traceback.print_exc()
+            raise
+
+    if not (postgres_jdbc_url and postgres_config.get('user') and postgres_config.get('password')):
+        logger.warning("PostgreSQL sink is disabled. Set POSTGRES_URL, POSTGRES_USER, and POSTGRES_PASSWORD to enable it.")
+
     query = sales_df.writeStream \
         .trigger(processingTime='5 seconds') \
-        .outputMode('update') \
-        .option('truncate', 'false') \
-        .format('console') \
-        .start()
-
-    # Write to PostgreSQL sales table
-    sales_df.writeStream \
-        .trigger(processingTime='5 seconds') \
-        .outputMode('update') \
-        .foreachBatch(lambda df, epoch_id: df.write.jdbc(url=postgres_jdbc_url, table='sales', mode='append', properties=postgres_config)) \
-        .start()
-
-    # Write to PostgreSQL stocks table
-    stocks_df.writeStream \
-        .trigger(processingTime='5 seconds') \
-        .outputMode('complete') \
-        .option('truncate', 'true') \
-        .foreachBatch(lambda df, epoch_id: df.write.jdbc(url=postgres_jdbc_url, table='stocks', mode='overwrite', properties=postgres_config)) \
+        .outputMode('append') \
+        .option('failOnDataLoss', 'false') \
+        .option('checkpointLocation', str(checkpoint_base / 'main')) \
+        .foreachBatch(write_batch) \
         .start()
 
     query.awaitTermination()
@@ -170,15 +182,16 @@ def main():
     setup_logger()
     spark = init_spark_session()
 
-    KAFKA_TOPIC_NAME = 'sales'
-    KAFKA_BOOTSTRAP_SERVERS = 'localhost:9092'
+    base_dir = Path(__file__).resolve().parent
+    KAFKA_TOPIC_NAME = os.getenv('KAFKA_TOPIC_NAME', 'sales')
+    KAFKA_BOOTSTRAP_SERVERS = os.getenv('KAFKA_BOOTSTRAP_SERVERS', 'localhost:9092')
     postgres_config = {
-        'user': 'your_username',
-        'password': 'your_password',
+        'user': os.getenv('POSTGRES_USER', ''),
+        'password': os.getenv('POSTGRES_PASSWORD', ''),
         'driver': 'org.postgresql.Driver',
     }
-    postgres_jdbc_url = 'jdbc:postgresql://localhost:5432/sales'
-    stock_filepath = "file:////home/alaa-haggag/Projects/Kafka-Spark_Streaming/Prepared_Data/Stock_Quantity.csv"
+    postgres_jdbc_url = os.getenv('POSTGRES_URL', '')
+    stock_filepath = (base_dir / 'Prepared_Data' / 'Stock_Quantity.csv').as_uri()
 
     process_data(spark, KAFKA_TOPIC_NAME, KAFKA_BOOTSTRAP_SERVERS, stock_filepath, postgres_jdbc_url, postgres_config)
 

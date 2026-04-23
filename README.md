@@ -16,6 +16,8 @@ The Data Platform Architecture of the Real-Time Sales Data Analysis Application 
 
 Finally, the stored data is leveraged to create live dashboards using Apache Superset, enabling real-time analytics and visualization of key metrics. This architecture ensures a seamless and comprehensive flow of data, empowering the application to deliver timely insights into sales trends and inventory management.
 
+If Superset is unstable on your machine, you can use Metabase as an alternative dashboard layer against the same PostgreSQL `sales` database.
+
 
 ## Project Workflow
 
@@ -53,6 +55,16 @@ The stored data in PostgreSQL is leveraged to build live dashboards using Apache
 
 This organized structure provides a clear understanding of the project, its architecture, and the detailed workflow. Contributors and users can easily navigate and comprehend the different components and steps involved in the Real-Time Sales Data Analysis Application.
 
+### Optional: Data Visualization with Metabase
+
+As an alternative to Superset, Metabase can be started with Docker and connected to the same PostgreSQL `sales` database.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\UNIVERSITY\BDTOOLS\Real-Time-Sales-Data-Analysis-Application\run_metabase.ps1
+```
+
+Then open `http://127.0.0.1:8091` and add PostgreSQL with host `host.docker.internal`, port `5432`, database `sales`, user `postgres`, and password `123456`.
+
 
 ## Project Files
 
@@ -75,6 +87,8 @@ This organized structure provides a clear understanding of the project, its arch
 # Running the Project
 
 To successfully run the Real-Time Sales Data Analysis Application, follow the steps outlined below.
+
+For a Windows-friendly, repo-local walkthrough that matches the scripts in this workspace, see [RUNNING_WINDOWS.md](RUNNING_WINDOWS.md).
 
 ## Prerequisites
 

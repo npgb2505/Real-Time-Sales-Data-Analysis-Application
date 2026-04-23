@@ -1,5 +1,11 @@
 import psycopg2
+import os
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
+
+
+POSTGRES_HOST = os.getenv('POSTGRES_HOST', 'localhost')
+POSTGRES_USER = os.getenv('POSTGRES_USER', 'postgres')
+POSTGRES_PASSWORD = os.getenv('POSTGRES_PASSWORD', '123456')
 
 def create_database():
     """
@@ -9,7 +15,9 @@ def create_database():
     """
 
     # Connect to the default database
-    conn = psycopg2.connect("host=localhost dbname=postgres user=postgres password=your_password")
+    conn = psycopg2.connect(
+        f"host={POSTGRES_HOST} dbname=postgres user={POSTGRES_USER} password={POSTGRES_PASSWORD}"
+    )
     conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
     cur = conn.cursor()
 
@@ -25,7 +33,9 @@ def create_database():
     conn.close()
 
     # Connect to 'sales' database
-    conn = psycopg2.connect("host=localhost dbname=sales user=postgres password=your_password")
+    conn = psycopg2.connect(
+        f"host={POSTGRES_HOST} dbname=sales user={POSTGRES_USER} password={POSTGRES_PASSWORD}"
+    )
     cur = conn.cursor()
 
     return cur, conn

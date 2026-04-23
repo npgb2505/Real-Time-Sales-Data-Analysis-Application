@@ -1,0 +1,22 @@
+version: '3.8'
+services:
+  airflow:
+    image: apache/airflow:2.10.2-python3.10
+    container_name: airflow-standalone
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=SequentialExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - PYTHONPATH=/opt/airflow/app
+      - _PIP_ADDITIONAL_REQUIREMENTS=pandas numpy kafka-python psycopg2-binary
+      - KAFKA_BOOTSTRAP_SERVERS=host.docker.internal:9092
+      - POSTGRES_HOST=host.docker.internal
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=123456
+      - AIRFLOW_WWW_USER_USERNAME=airflow
+      - AIRFLOW_WWW_USER_PASSWORD=airflow
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./:/opt/airflow/app
+    ports:
+      - "8080:8080"
+    command: standalone
